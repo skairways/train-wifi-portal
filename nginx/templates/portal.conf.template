@@ -1,0 +1,106 @@
+# Рендерится образом nginx через envsubst при старте контейнера.
+
+upstream api {
+    server ${API_UPSTREAM};
+    keepalive 32;
+}
+
+# ---------- Любой чужой хост -> обработчик captive-проверок ----------
+# captive.apple.com, connectivitycheck.gstatic.com, www.msftconnecttest.com,
+# detectportal.firefox.com и вообще любое имя (wildcard DNS) попадают сюда.
+server {
+    listen ${HTTP_PORT} default_server;
+    server_name _;
+
+    access_log /var/log/nginx/access.log main buffer=64k flush=5s;
+
+    location / {
+        proxy_pass http://api/captive$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Original-URI $request_uri;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+        # Ответы captive-проверок никогда не кешировать
+        add_header Cache-Control "no-store" always;
+    }
+}
+
+# ---------- Сам портал ----------
+server {
+    listen ${HTTP_PORT};
+    server_name ${PORTAL_HOST} ${PORTAL_IP} localhost 127.0.0.1;
+
+    root /srv/www;
+    index index.html;
+
+    # API
+    location /api/ {
+        proxy_pass http://api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 30s;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # Captive-проверки, пришедшие на IP портала напрямую (например /generate_204)
+    location ~ ^/(generate_204|gen_204|hotspot-detect\.html|connecttest\.txt|ncsi\.txt|success\.txt|canonical\.html|library/test/success\.html)$ {
+        proxy_pass http://api/captive$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # Админка по секретному пути (страницы встроены в api)
+    location /${ADMIN_PATH}/ {
+        proxy_pass http://api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # ---- HLS ----
+    # Плейлисты: короткий кеш
+    location ~ ^/media/.+\.m3u8$ {
+        root /srv;
+        add_header Cache-Control "public, max-age=10";
+        access_log off;
+    }
+    # Сегменты: длинный кеш, не меняются
+    location ~ ^/media/.+\.ts$ {
+        root /srv;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+    location ~ ^/media/.+\.vtt$ {
+        root /srv;
+        add_header Cache-Control "public, max-age=3600";
+    }
+    location /media/ {
+        root /srv;
+        add_header Cache-Control "public, max-age=60";
+    }
+
+    # ---- Фронтенд ----
+    location ~* \.(js|css|svg|png|ico|woff2)$ {
+        add_header Cache-Control "public, max-age=86400";
+    }
+
+    location = /welcome { try_files /welcome.html =404; add_header Cache-Control "no-store"; }
+    location = /title   { try_files /title.html =404; }
+    location = /watch   { try_files /watch.html =404; }
+
+    location / {
+        try_files $uri $uri.html /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

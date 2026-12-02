@@ -1,0 +1,11 @@
+{
+  "type": "film",
+  "title": "Слёзы стали",
+  "original_title": "Tears of Steel",
+  "year": 2012,
+  "genre": "фантастика",
+  "language": "en",
+  "description": "Амстердам будущего. Группа учёных и военных пытается спасти мир от восставших роботов, воссоздав в лаборатории момент из прошлого, когда всё пошло не так. Короткометражный фильм Blender Foundation, снятый с живыми актёрами и компьютерной графикой.",
+  "source": "https://download.blender.org/demo/movies/ToS/ (Blender Foundation, mango.blender.org)",
+  "license": "CC BY 3.0"
+}

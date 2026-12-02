@@ -1,0 +1,25 @@
+{
+  "type": "series",
+  "title": "Каминандес",
+  "original_title": "Caminandes",
+  "year": 2013,
+  "genre": "комедия, анимация",
+  "language": "без диалогов",
+  "description": "Запасной сериал. Упрямый лама Коро из Патагонии раз за разом пытается добраться до того, что находится по другую сторону дороги, забора или скалы. Короткие мультфильмы Blender Foundation.",
+  "source": "https://commons.wikimedia.org/w/index.php?search=Caminandes+webm",
+  "license": "CC BY 3.0 / CC BY 4.0",
+  "episodes": [
+    {
+      "num": 1,
+      "title": "Лама-драма"
+    },
+    {
+      "num": 2,
+      "title": "Гран Диллама"
+    },
+    {
+      "num": 3,
+      "title": "Ламигос"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+# Разработка на Mac / Windows (Docker Desktop). Без dnsmasq: DHCP и wildcard DNS
+# через VM Docker Desktop на реальную сеть не раздать.
+#
+#   make dev            # или: docker compose -f docker-compose.dev.yml up --build
+#   открыть http://localhost:8080
+#
+# Captive-проверки эмулируются заголовком Host, например:
+#   curl -i -H 'Host: captive.apple.com' http://localhost:8080/hotspot-detect.html
+
+name: trainportal-dev
+
+services:
+  api:
+    build: ./api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8081
+      DB_PATH: /data/portal.db
+      MEDIA_DIR: /media
+      LEASES_FILE: /leases/dnsmasq.leases
+      TRUST_PROXY: "1"
+      PORTAL_BASE_URL: http://localhost:8080
+    volumes:
+      - ./data:/data
+      - ./content/media:/media:ro
+      - ./data/dnsmasq:/leases:ro
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    env_file: .env
+    environment:
+      API_UPSTREAM: api:8081
+      HTTP_PORT: "80"
+      NGINX_ENVSUBST_FILTER: "^(API_UPSTREAM|PORTAL_HOST|PORTAL_IP|ADMIN_PATH|HTTP_PORT)$$"
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./web/portal:/srv/www:ro
+      - ./content/media:/srv/media:ro
+
+  prepare:
+    build: ./tools
+    profiles: ["tools"]
+    volumes:
+      - ./content:/content
+      - ./scripts:/scripts:ro
+    working_dir: /content
+    entrypoint: ["python3", "/scripts/prepare.py", "--inbox", "/content/inbox", "--media", "/content/media", "--meta", "/content/meta"]

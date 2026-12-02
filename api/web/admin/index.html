@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Админ-панель — Кино в поезде</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<section id="login" class="login hidden">
+  <form id="login-form" class="box">
+    <h1>Админ-панель</h1>
+    <input type="password" id="password" placeholder="Пароль" autocomplete="current-password" required>
+    <button class="btn" type="submit">Войти</button>
+    <div id="login-err" class="err"></div>
+  </form>
+</section>
+
+<section id="app" class="hidden">
+  <header>
+    <b>Кино в поезде · админ</b>
+    <span id="trip-badge" class="badge">рейс не идёт</span>
+    <span class="grow"></span>
+    <button class="btn ghost" id="logout">Выйти</button>
+  </header>
+
+  <main>
+    <div class="row">
+      <div class="panel">
+        <h2>Рейс</h2>
+        <div id="trip-ctl">
+          <div id="trip-start-box">
+            <input id="trip-name" placeholder="Название рейса (например, Ташкент — Самарканд 14:00)">
+            <button class="btn" id="trip-start">Начать рейс</button>
+          </div>
+          <div id="trip-stop-box" class="hidden">
+            <div id="trip-current"></div>
+            <button class="btn danger" id="trip-stop">Завершить рейс</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Мониторинг <span class="muted small" id="mon-time"></span></h2>
+        <div class="tiles small-tiles" id="monitor"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Статистика</h2>
+        <select id="scope"><option value="all">За всё время</option></select>
+        <span class="grow"></span>
+        <a class="btn ghost" id="exp-titles" href="#">CSV: по фильмам</a>
+        <a class="btn ghost" id="exp-views" href="#">CSV: просмотры</a>
+        <a class="btn ghost" id="exp-events" href="#">CSV: события</a>
+      </div>
+      <div class="tiles" id="summary"></div>
+      <p class="muted small" id="scope-note"></p>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Каталог</h2>
+        <span class="grow"></span>
+        <button class="btn ghost" id="rescan">Пересканировать media</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Название</th><th>Тип</th><th class="r">Просмотры</th><th class="r">Устройства</th><th class="r">Минуты</th><th class="r">Досмотрели</th><th>Показ</th></tr></thead>
+          <tbody id="titles"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</section>
+<script src="admin.js"></script>
+</body>
+</html>

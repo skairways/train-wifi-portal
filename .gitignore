@@ -1,0 +1,11 @@
+.env
+data/
+content/media/*
+content/inbox/*
+!content/media/.gitkeep
+!content/inbox/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+/api/api

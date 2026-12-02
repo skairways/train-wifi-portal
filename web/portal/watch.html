@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1218">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/app.css">
+<title>Просмотр</title>
+</head>
+<body data-page="watch">
+<header class="top"><a class="back" id="back" href="/">← Назад</a></header>
+<main class="wrap">
+  <div class="player"><video id="video" controls playsinline webkit-playsinline preload="metadata"></video></div>
+  <h1 id="title">Загрузка…</h1>
+  <div class="muted" id="sub"></div>
+  <div class="controls">
+    <label>Качество <select id="quality"><option value="-1">Авто</option></select></label>
+    <label>Субтитры <select id="subs"><option value="">Выкл</option></select></label>
+    <a class="btn hidden" id="next" href="#">▶ Следующая серия</a>
+  </div>
+</main>
+<script src="/assets/app.js"></script>
+<script src="/assets/player.js"></script>
+</body>
+</html>

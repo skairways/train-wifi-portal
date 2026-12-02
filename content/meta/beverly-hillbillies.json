@@ -1,0 +1,25 @@
+{
+  "type": "series",
+  "title": "Деревенщина из Беверли-Хиллз",
+  "original_title": "The Beverly Hillbillies",
+  "year": 1962,
+  "genre": "комедия",
+  "language": "en",
+  "description": "Бедный горец Джед Клампетт находит на своей земле нефть, становится миллионером и вместе со всей семьёй переезжает в роскошный особняк в Беверли-Хиллз, где их простые привычки сталкиваются с жизнью богачей.",
+  "source": "https://archive.org/search?query=beverly+hillbillies+clampetts",
+  "license": "Public Domain (США, эпизоды 1 сезона)",
+  "episodes": [
+    {
+      "num": 1,
+      "title": "Клампетты находят нефть"
+    },
+    {
+      "num": 2,
+      "title": "Обустройство"
+    },
+    {
+      "num": 3,
+      "title": "Тем временем в хижине"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1218">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/app.css">
+<title>Wi-Fi в поезде</title>
+</head>
+<body data-page="welcome">
+<main class="welcome">
+  <div class="top" style="position:static;border:0;padding:0;background:none"><span class="logo"><i></i>Кино в поезде</span></div>
+  <div class="hero">Фильмы, сериалы и мультфильмы — бесплатно, прямо в поезде</div>
+  <p class="muted">Это локальная сеть поезда. Интернета здесь нет, но весь каталог работает без него.</p>
+  <ol>
+    <li>Нажмите <b>«Продолжить»</b>.</li>
+    <li>Откройте браузер (<b>Safari</b> или <b>Chrome</b>) и перейдите на <b>portal.lan</b> — если каталог не открылся сам.</li>
+    <li>Выберите фильм и нажмите <b>«Смотреть»</b>. Просмотр сохраняется — можно продолжить позже.</li>
+  </ol>
+  <div id="mini-hint" class="banner hidden" style="margin:16px 0">
+    После «Продолжить» нажмите <b>«Готово»</b> вверху экрана, затем откройте <b>Safari / Chrome</b> и введите адрес:<br>
+    <span class="addr">portal.lan</span>
+  </div>
+  <button class="btn block" id="continue" type="button">Продолжить</button>
+  <div id="done" class="ok-box hidden">
+    <b>Готово!</b> Телефон останется подключённым к Wi-Fi поезда.<br>
+    <a href="/">Открыть каталог →</a>
+  </div>
+  <p class="note">Нажимая «Продолжить», вы соглашаетесь с правилами пользования сетью поезда. Мы не собираем персональные данные: для сохранения просмотра используется случайный идентификатор устройства.</p>
+</main>
+<script src="/assets/app.js"></script>
+</body>
+</html>

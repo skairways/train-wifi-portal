@@ -1,0 +1,17 @@
+# /etc/netplan/01-portal.yaml — статический адрес на LAN-интерфейсе стенда.
+# Замените enp2s0 на свой интерфейс (ip -br link), затем: sudo netplan apply
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    enp2s0:                 # LAN: кабель к точке доступа
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses: [10.10.0.1/23]
+      optional: true        # не ждать линка при загрузке (точка доступа может стартовать позже)
+    # Интерфейс с интернетом нужен только на время установки, например:
+    # enx00e04c680001:
+    #   dhcp4: true
+    #   optional: true

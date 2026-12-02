@@ -1,0 +1,41 @@
+# Генерируется entrypoint.sh из переменных .env
+
+# Слушаем только LAN-интерфейс стенда (поднимется позже — bind-dynamic подхватит)
+interface=${LAN_IF}
+except-interface=lo
+bind-dynamic
+
+log-facility=-
+log-async=20
+
+# ---------- DNS ----------
+# Внешних DNS нет: интернета в вагоне нет
+no-resolv
+no-hosts
+no-poll
+domain-needed
+bogus-priv
+cache-size=1000
+local-ttl=60
+
+domain=lan
+local=/lan/
+address=/${PORTAL_HOST}/${PORTAL_IP}
+
+# Windows NCSI сверяет этот адрес с эталоном, иначе сразу «нет интернета».
+# Трафика на этот IP не будет: маршрута наружу нет.
+address=/dns.msftncsi.com/131.107.255.255
+
+# Wildcard: любое другое имя -> портал (на AAAA-запросы ответ без адреса)
+address=/#/${PORTAL_IP}
+
+# ---------- DHCP ----------
+dhcp-authoritative
+dhcp-range=${DHCP_RANGE_START},${DHCP_RANGE_END},${DHCP_NETMASK},${DHCP_LEASE}
+dhcp-option=option:router,${PORTAL_IP}
+dhcp-option=option:dns-server,${PORTAL_IP}
+dhcp-option=option:domain-name,lan
+dhcp-leasefile=/var/lib/misc/dnsmasq.leases
+dhcp-lease-max=1000
+# Быстрее отдавать адрес после перезагрузки сервера
+dhcp-rapid-commit
