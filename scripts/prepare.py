@@ -8,6 +8,10 @@ prepare.py — подготовка контента для Wi-Fi портала
         ru.srt  en.srt               субтитры (необязательно), для серий: e01.ru.srt
         meta.json                    описание (или content/meta/<slug>.json)
 
+    Можно класть и как угодно: файл прямо в inbox, папку с обычным именем, папки-категории
+    films/ cartoons/ series/ (фильмы/ мультфильмы/ сериалы/) — приём (intake) сам переименует
+    в slug и создаст meta.json, если его нет.
+
     content/media/<slug>/            -> результат
         master.m3u8  v720/  v480/  subs/  meta.json
 
@@ -206,20 +210,15 @@ def translate_cues(cues: str, src_lang: str, dst_lang: str) -> str:
 
 # ---------------------------------------------------------------- кодирование
 
-def encode(src: Path, outdir: Path, preset: str, audio_track: int, deinterlace: bool, label: str):
-    probe = ffprobe(src)
-    vstreams = [s for s in probe["streams"] if s.get("codec_type") == "video" and s.get("disposition", {}).get("attached_pic", 0) == 0]
-    astreams = [s for s in probe["streams"] if s.get("codec_type") == "audio"]
-    if not vstreams:
-        raise PrepError(f"в {src.name} нет видеодорожки")
-    src_dur = float(probe.get("format", {}).get("duration") or 0)
-    v = vstreams[0]
-    log(f"исходник: {src.name}  {v.get('width')}x{v.get('height')} {v.get('codec_name')}, "
-        f"аудио: {len(astreams)}, длительность {fmt_dur(src_dur)}", indent=2)
+class Partial(Exception):
+    """Время (--time-budget) вышло: прогресс сохранён, повторный запуск продолжит."""
 
-    for p in PROFILES:
-        (outdir / f"v{p['name']}").mkdir(parents=True, exist_ok=True)
 
+DEADLINE = None  # time.time(), после которого не начинаем новый кусок
+WORKED = [False]  # в этом запуске уже закодирован хотя бы один кусок
+
+
+def build_cmd(src: Path, astreams, audio_track, deinterlace, preset, ss=None, t=None, start_number=0, out_name="index.m3u8"):
     pre = "scale='trunc(iw*sar/2)*2':ih,setsar=1"
     if deinterlace:
         pre = "bwdif=mode=send_frame:deint=interlaced," + pre
@@ -228,12 +227,16 @@ def encode(src: Path, outdir: Path, preset: str, audio_track: int, deinterlace: 
         f"[s{i}]scale=w='min({p['w']},iw)':h='min({p['h']},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2[v{p['name']}]"
         for i, p in enumerate(PROFILES))
 
-    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", str(src)]
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-y"]
+    if ss is not None:
+        cmd += ["-ss", f"{ss:.3f}"]
+    if t is not None:
+        cmd += ["-t", f"{t:.3f}"]
+    cmd += ["-i", str(src)]
     if astreams:
         at = min(max(audio_track, 0), len(astreams) - 1)
         amap = f"0:a:{at}"
     else:
-        log("! в исходнике нет звука — добавляю тишину", indent=2)
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         amap = "1:a:0"
     cmd += ["-filter_complex", fc]
@@ -241,6 +244,9 @@ def encode(src: Path, outdir: Path, preset: str, audio_track: int, deinterlace: 
         cmd += ["-map", f"[v{p['name']}]", "-map", amap]
     if not astreams:
         cmd += ["-shortest"]
+    if ss:
+        # непрерывные метки времени между кусками
+        cmd += ["-output_ts_offset", f"{ss:.3f}"]
     cmd += ["-c:v", "libx264", "-preset", preset, "-profile:v", "main", "-pix_fmt", "yuv420p",
             "-force_key_frames", f"expr:gte(t,n_forced*{SEG})", "-sc_threshold", "0", "-flags", "+cgop"]
     for i, p in enumerate(PROFILES):
@@ -249,16 +255,20 @@ def encode(src: Path, outdir: Path, preset: str, audio_track: int, deinterlace: 
             "-max_muxing_queue_size", "4096",
             "-f", "hls", "-hls_time", str(SEG), "-hls_playlist_type", "vod",
             "-hls_flags", "independent_segments", "-hls_segment_type", "mpegts",
+            "-start_number", str(start_number),
             "-hls_segment_filename", "v%v/seg_%05d.ts",
             "-var_stream_map", " ".join(f"v:{i},a:{i},name:{p['name']}" for i, p in enumerate(PROFILES)),
             "-progress", "pipe:1",
-            "v%v/index.m3u8"]
+            "v%v/" + out_name]
+    return cmd
 
+
+def run_ffmpeg(cmd, cwd, offset, total, label):
+    import threading
     t0 = time.time()
-    proc = subprocess.Popen(cmd, cwd=outdir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     last = 0.0
     err_tail = []
-    import threading
 
     def drain():
         for line in proc.stderr:
@@ -273,16 +283,87 @@ def encode(src: Path, outdir: Path, preset: str, audio_track: int, deinterlace: 
                 t = int(line.split("=")[1]) / 1e6
             except ValueError:
                 continue
-            if src_dur > 0 and time.time() - last > 5:
+            if total > 0 and time.time() - last > 5:
                 last = time.time()
-                pct = min(100, t * 100 / src_dur)
+                pct = min(100, (offset + t) * 100 / total)
                 speed = t / max(0.1, time.time() - t0)
-                log(f"{label}: {pct:5.1f}%  ({fmt_dur(t)} / {fmt_dur(src_dur)}, x{speed:.1f})", indent=2)
+                log(f"{label}: {pct:5.1f}%  ({fmt_dur(offset + t)} / {fmt_dur(total)}, x{speed:.1f})", indent=2)
     proc.wait()
     th.join(timeout=2)
     if proc.returncode != 0:
         raise PrepError("ffmpeg: " + "".join(err_tail[-25:]))
-    log(f"кодирование заняло {fmt_dur(time.time() - t0)}", indent=2)
+    return time.time() - t0
+
+
+def encode(src: Path, outdir: Path, args, label: str):
+    src = src.resolve()  # ffmpeg запускается с cwd=outdir
+    probe = ffprobe(src)
+    vstreams = [s for s in probe["streams"] if s.get("codec_type") == "video" and s.get("disposition", {}).get("attached_pic", 0) == 0]
+    astreams = [s for s in probe["streams"] if s.get("codec_type") == "audio"]
+    if not vstreams:
+        raise PrepError(f"в {src.name} нет видеодорожки")
+    src_dur = float(probe.get("format", {}).get("duration") or 0)
+    state_p = outdir / ".encode-state.json"
+    state = json.loads(state_p.read_text()) if state_p.exists() else {}
+    if state.get("done"):
+        log(f"уже закодировано ранее: {src.name}", indent=2)
+        return probe, src_dur
+    v = vstreams[0]
+    log(f"исходник: {src.name}  {v.get('width')}x{v.get('height')} {v.get('codec_name')}, "
+        f"аудио: {len(astreams)}, длительность {fmt_dur(src_dur)}", indent=2)
+    if not astreams:
+        log("! в исходнике нет звука — добавляю тишину", indent=2)
+    for p in PROFILES:
+        (outdir / f"v{p['name']}").mkdir(parents=True, exist_ok=True)
+
+    chunk = int(args.chunk // SEG * SEG) if args.chunk else 0
+    if not chunk or src_dur <= chunk:
+        if DEADLINE and WORKED[0] and time.time() > DEADLINE:
+            raise Partial(label)
+        WORKED[0] = True
+        took = run_ffmpeg(build_cmd(src, astreams, args.audio_track, args.deinterlace, args.preset), outdir, 0, src_dur, label)
+        log(f"кодирование заняло {fmt_dur(took)}", indent=2)
+    else:
+        # Кусками по chunk секунд (кратно SEG): можно прерывать и продолжать
+        n = math.ceil(src_dur / chunk)
+        done = state.get("chunks", 0)
+        if state.get("chunk") not in (None, chunk):
+            raise PrepError(f"размер куска изменился ({state.get('chunk')} -> {chunk}); удалите {outdir}")
+        last_took = state.get("last_took", 0)
+        while done < n:
+            if DEADLINE and WORKED[0] and (time.time() + last_took * 1.2 > DEADLINE):
+                state.update(chunk=chunk, chunks=done, last_took=last_took)
+                state_p.write_text(json.dumps(state))
+                raise Partial(f"{label}: {done}/{n} кусков")
+            ss = done * chunk
+            t = min(chunk, src_dur - ss)
+            cmd = build_cmd(src, astreams, args.audio_track, args.deinterlace, args.preset,
+                            ss=ss, t=t, start_number=done * (chunk // SEG), out_name=f"part{done:03d}.m3u8")
+            last_took = run_ffmpeg(cmd, outdir, ss, src_dur, label)
+            WORKED[0] = True
+            done += 1
+            state.update(chunk=chunk, chunks=done, last_took=last_took)
+            state_p.write_text(json.dumps(state))
+            log(f"кусок {done}/{n} за {fmt_dur(last_took)}", indent=2)
+        # склейка плейлистов кусков
+        for p in PROFILES:
+            vd = outdir / f"v{p['name']}"
+            lines, maxd = [], 0.0
+            for i in range(n):
+                part = vd / f"part{i:03d}.m3u8"
+                for ln in part.read_text().splitlines():
+                    if ln.startswith("#EXTINF:"):
+                        maxd = max(maxd, float(ln[8:].split(",")[0]))
+                        lines.append(ln)
+                    elif ln and not ln.startswith("#"):
+                        lines.append(ln)
+            head = ["#EXTM3U", "#EXT-X-VERSION:6", f"#EXT-X-TARGETDURATION:{math.ceil(maxd)}",
+                    "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-INDEPENDENT-SEGMENTS"]
+            (vd / "index.m3u8").write_text("\n".join(head + lines + ["#EXT-X-ENDLIST"]) + "\n")
+            for i in range(n):
+                (vd / f"part{i:03d}.m3u8").unlink(missing_ok=True)
+    state["done"] = True
+    state_p.write_text(json.dumps(state))
     return probe, src_dur
 
 
@@ -408,7 +489,7 @@ def collect_subs(folder: Path, prefix: str = None):
 
 def prepare_item(src: Path, outdir: Path, subs_ext, args, label, translate_to=None):
     outdir.mkdir(parents=True, exist_ok=True)
-    probe, src_dur = encode(src, outdir, args.preset, args.audio_track, args.deinterlace, label)
+    probe, src_dur = encode(src, outdir, args, label)
     subs = list(subs_ext)
     if not args.no_embedded_subs:
         subs += extract_embedded_subs(src, probe, outdir)
@@ -442,9 +523,129 @@ def prepare_item(src: Path, outdir: Path, subs_ext, args, label, translate_to=No
     return dur, sub_meta
 
 
+# ---------------------------------------------------------------- приём inbox
+# Что бы ни положили в inbox, перед подготовкой оно приводится к виду
+# inbox/<slug>/ + meta.json: файл прямо в inbox, папка с обычным названием,
+# папки-категории films/ cartoons/ series/, нет meta.json.
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,80}$")
+CATEGORY_DIRS = {
+    "film": "film", "films": "film", "movie": "film", "movies": "film", "фильм": "film", "фильмы": "film",
+    "cartoon": "cartoon", "cartoons": "cartoon", "мультфильм": "cartoon", "мультфильмы": "cartoon", "мультики": "cartoon",
+    "series": "series", "serials": "series", "сериал": "series", "сериалы": "series",
+}
+TRANSLIT = dict(zip(
+    "абвгдеёжзийклмнопрстуфхцчшщъыьэюяўқғҳ",
+    ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u",
+     "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya", "o", "q", "g", "h"]))
+QUALITY_RE = re.compile(r"\b(\d{3,4}p|[hx]\.?26[45]|hevc|web-?dl|web-?rip|bd-?rip|hd-?rip|dvd-?rip|blu-?ray|hdtv|ac3|aac|dts|"
+                        r"proper|repack|extended|remux|rus|eng|dub|mvo|avo)\b", re.I)
+
+
+def slugify(name: str) -> str:
+    s = "".join(TRANSLIT.get(c, c) for c in name.lower())
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s[:80].strip("-")
+
+
+def human_title(name: str):
+    """'Toy.Story.5.2026.1080p.WEB-DL' -> ('Toy Story 5', 2026)."""
+    text = re.sub(r"[._]+", " ", name)
+    years = re.findall(r"(?<!\d)(19[0-9]{2}|20[0-9]{2})(?!\d)", text)
+    year = int(years[-1]) if years else None
+    if year:
+        text = text[:text.rfind(str(year))] or text.replace(str(year), " ")
+    text = re.sub(r"[\[(].*?[\])]", " ", text)
+    text = QUALITY_RE.sub(" ", text)
+    text = re.sub(r"[\s\-–(\[]+$", "", re.sub(r"\s+", " ", text)).strip()
+    return (text or name.strip()), year
+
+
+EP_LOOSE_RE = re.compile(r"(?:серия|series|episode|ep)\s*\d+|^\d{1,3}$", re.I)
+
+
+def natural_key(p: Path):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", p.name)]
+
+
+def free_slug(inbox: Path, slug: str, keep: Path = None) -> str:
+    base, n = slug, 2
+    while (inbox / slug).exists() and (inbox / slug) != keep:
+        slug = f"{base}-{n}"
+        n += 1
+    return slug
+
+
+def write_auto_meta(folder: Path, human: str, kind: str):
+    title, year = human_title(human)
+    videos = find_videos(folder)
+    if not kind:
+        numbered = [v for v in videos if episode_num(v.name) or EP_LOOSE_RE.search(v.stem)]
+        kind = "series" if len(numbered) > 1 else "film"
+    meta = {
+        "type": kind, "title": title, "original_title": "", "year": year or int(time.strftime("%Y")),
+        "description": "Описание не добавлено.", "genre": "не указан", "language": "не указан",
+        "source": "локальный файл", "license": "не указана — только для локального просмотра",
+        "auto": True,
+    }
+    (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"  meta.json создан автоматически ({kind}, «{title}», {meta['year']}) — поправьте {folder}/meta.json при желании")
+
+
+def adopt(entry: Path, inbox: Path, meta_dir: Path, kind: str = None):
+    """Один элемент inbox (файл или папка) -> inbox/<slug>/ с видео и meta.json."""
+    human = entry.stem if entry.is_file() else entry.name
+    title, year = human_title(human)
+    slug = slugify(f"{title} {year or ''}") or slugify(human) or f"title-{int(time.time())}"
+    if entry.is_file():
+        if entry.suffix.lower() not in VIDEO_EXT:
+            return
+        slug = free_slug(inbox, slug)
+        target = inbox / slug
+        target.mkdir()
+        for f in sorted(entry.parent.iterdir()):
+            if f.is_file() and (f == entry or (f.suffix.lower() in SUB_EXT and f.name.startswith(entry.stem + "."))):
+                shutil.move(str(f), str(target / f.name))
+        log(f"приём: файл «{entry.name}» -> inbox/{slug}/")
+    else:
+        if not find_videos(entry):
+            return
+        target = entry
+        if entry.parent != inbox or not SLUG_RE.match(entry.name):
+            slug = free_slug(inbox, slug, keep=entry if entry.parent == inbox else None)
+            target = inbox / slug
+            if target != entry:
+                shutil.move(str(entry), str(target))
+                log(f"приём: папка «{entry.name}» -> inbox/{slug}/")
+        slug = target.name
+    if not (target / "meta.json").exists() and not (meta_dir / f"{slug}.json").exists():
+        write_auto_meta(target, human, kind)
+    elif kind and (target / "meta.json").exists():
+        m = json.loads((target / "meta.json").read_text(encoding="utf-8"))
+        if not m.get("type"):
+            m["type"] = kind
+            (target / "meta.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def intake(inbox: Path, meta_dir: Path):
+    for entry in sorted(inbox.iterdir()):
+        if entry.name.startswith((".", "_")):
+            continue
+        kind = CATEGORY_DIRS.get(entry.name.lower()) if entry.is_dir() else None
+        if kind:
+            for child in sorted(entry.iterdir()):
+                if not child.name.startswith((".", "_")):
+                    adopt(child, inbox, meta_dir, kind)
+            continue
+        try:
+            adopt(entry, inbox, meta_dir)
+        except OSError as e:
+            log(f"✗ приём «{entry.name}»: {e}")
+
+
 def process_title(folder: Path, args) -> bool:
     slug = folder.name
-    if not re.match(r"^[a-z0-9][a-z0-9_-]{0,80}$", slug):
+    if not SLUG_RE.match(slug):
         log(f"✗ {slug}: имя папки должно быть slug (латиница в нижнем регистре, цифры, -)")
         return False
     log(f"\n=== {slug} ===")
@@ -460,9 +661,12 @@ def process_title(folder: Path, args) -> bool:
         raise PrepError("в папке нет видеофайла")
 
     tmp = media / f".tmp-{slug}"
-    if tmp.exists():
+    resumable = tmp.exists() and any(tmp.rglob(".encode-state.json")) and not args.restart
+    if tmp.exists() and not resumable:
         shutil.rmtree(tmp)
-    tmp.mkdir(parents=True)
+    if resumable:
+        log("продолжаю прерванную подготовку", indent=1)
+    tmp.mkdir(parents=True, exist_ok=True)
     translate_to = "ru" if args.translate else None
     out = {
         "id": slug, "type": meta["type"], "title": meta["title"], "original_title": meta.get("original_title", ""),
@@ -479,7 +683,9 @@ def process_title(folder: Path, args) -> bool:
                 if n:
                     files[n[1]] = (n[0], v)
             if not files:
-                raise PrepError("не найдены файлы серий: назовите их e01.mp4, e02.mp4 ... или S01E01")
+                files = {i + 1: (1, v) for i, v in enumerate(sorted(videos, key=natural_key))}
+                log("! в именах файлов нет номеров серий (e01, S01E01) — нумерую по порядку имён: "
+                    + ", ".join(f"{n}={v.name}" for n, (_, v) in files.items()), indent=1)
             episodes = []
             total = 0.0
             for num in sorted(files):
@@ -510,11 +716,15 @@ def process_title(folder: Path, args) -> bool:
             out["duration"] = round(dur, 3)
             out["subtitles"] = subs
         (tmp / "meta.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Partial:
+        raise
     except Exception:
         if not args.keep_tmp:
             shutil.rmtree(tmp, ignore_errors=True)
         raise
 
+    for f in tmp.rglob(".encode-state.json"):
+        f.unlink()
     # Атомарная подмена: каталог никогда не видит недописанную папку
     if final.exists():
         old = media / f".old-{slug}-{int(time.time())}"
@@ -577,6 +787,9 @@ def main():
     ap.add_argument("--keep-inbox", action="store_true", help="не переносить исходники в inbox/_done")
     ap.add_argument("--keep-tmp", action="store_true", help="не удалять временную папку при ошибке")
     ap.add_argument("--check", action="store_true", help="только проверить содержимое media")
+    ap.add_argument("--chunk", type=int, default=0, help="кодировать кусками по N секунд (можно прерывать и продолжать)")
+    ap.add_argument("--time-budget", type=int, default=0, help="не начинать новый кусок после N секунд работы (выход с кодом 75)")
+    ap.add_argument("--restart", action="store_true", help="не продолжать прерванную подготовку, начать заново")
     args = ap.parse_args()
 
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
@@ -587,18 +800,31 @@ def main():
         sys.exit(0 if check_media(media) else 1)
 
     inbox = Path(args.inbox)
-    folders = sorted(p for p in inbox.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+    if not args.only:
+        intake(inbox, Path(args.meta))
+    folders = sorted(p for p in inbox.iterdir()
+                     if p.is_dir() and not p.name.startswith((".", "_")) and p.name.lower() not in CATEGORY_DIRS)
     if args.only:
         folders = [p for p in folders if p.name in set(args.only)]
+    waiting = [p.name for p in folders if not find_videos(p)]
+    folders = [p for p in folders if find_videos(p)]
+    if waiting:
+        log(f"ждут видеофайлов (пропущены): {', '.join(waiting)}")
     if not folders:
         log(f"inbox пуст ({inbox}) — нечего делать")
         return
     t0 = time.time()
+    global DEADLINE
+    if args.time_budget:
+        DEADLINE = t0 + args.time_budget
     ok, failed = 0, []
     for f in folders:
         try:
             if process_title(f, args):
                 ok += 1
+        except Partial as e:
+            log(f"⏸ время вышло ({e}) — запустите ту же команду ещё раз, продолжу с места остановки")
+            sys.exit(75)
         except PrepError as e:
             failed.append(f.name)
             log(f"✗ {f.name}: {e}", indent=1)

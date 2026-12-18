@@ -2,10 +2,13 @@
 # на Mac/Windows для разработки — docker-compose.dev.yml (make dev ...).
 
 COMPOSE      ?= docker compose
+# IP Mac в домашней сети — чтобы телефоны открывали портал по http://<IP>:8080
+DEV_LAN_IP   ?= $(shell ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | cut -d' ' -f1)
+export DEV_LAN_IP
 DEV          := $(COMPOSE) -f docker-compose.dev.yml
 ARGS         ?=
 
-.PHONY: help env dev dev-down dev-logs dev-prepare up down restart logs ps prepare check-media \
+.PHONY: help env dev dev-down dev-logs dev-prepare hashpw-dev up down restart logs ps prepare check-media \
         hashpw backup test load-test smoke
 
 help:
@@ -21,7 +24,8 @@ env:
 # ---------- разработка ----------
 dev: env
 	$(DEV) up -d --build
-	@echo "Портал: http://localhost:8080   Админка: http://localhost:8080/$$(grep ^ADMIN_PATH .env | cut -d= -f2)/"
+	@echo "Портал:   http://localhost:8080   (с телефона: http://$(DEV_LAN_IP):8080)"
+	@echo "Админка:  http://localhost:8080/$$(grep ^ADMIN_PATH .env | cut -d= -f2)/"
 
 dev-down:
 	$(DEV) down

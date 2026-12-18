@@ -42,6 +42,12 @@ make dev                      # http://localhost:8080 , админка http://lo
 make dev-prepare ARGS='--preset veryfast'   # подготовка контента из content/inbox
 ```
 
+**MVP-тест с телефонов:** телефоны в той же Wi-Fi сети, что и Mac, открывают `http://<IP Mac>:8080`
+(`make dev` печатает адрес; macOS может спросить разрешение на входящие подключения — разрешить).
+Работает всё, кроме автооткрытия портала (нужен свой DHCP/DNS — только на Ubuntu-стенде).
+Ограничение Docker Desktop: api видит всех клиентов с одного внутреннего IP, поэтому подтверждение портала
+общее для всех телефонов, а метрика «IP с >1 UUID» в этом режиме не показательна.
+
 Проверка captive-логики без сети стенда — заголовком `Host`:
 
 ```bash
@@ -99,6 +105,19 @@ content/inbox/sintel/ru.srt                     субтитры (имя = яз�
 content/inbox/pioneer-one/e01.mp4 e02.mp4 ...   сериал: e01, e02 … или S01E01
 content/inbox/pioneer-one/e01.ru.srt            субтитры серии
 ```
+
+**Можно класть как угодно — `prepare` сам приведёт к этому виду** перед подготовкой:
+
+```
+content/inbox/Toy.Story.5.2026.1080p.mkv        файл прямо в inbox      -> inbox/toy-story-5-2026/
+content/inbox/История игрушек 5 (2026)/…        папка с обычным именем  -> inbox/istoriya-igrushek-5-2026/
+content/inbox/films/…  cartoons/…  series/…     папки-категории (и фильмы/ мультфильмы/ сериалы/) задают тип
+content/inbox/My Show/Серия 1.mp4 Серия 2.mp4   серии без e01/S01E01 нумеруются по порядку имён
+```
+
+Если `meta.json` нет — он создаётся автоматически (название и год из имени, тип — из категории или по числу серий,
+остальные поля — заглушки); поправьте его и перезапустите с `--force`. Адрес тайтла — `/media/<slug>/master.m3u8`,
+портал открывает его сам: с Mac `http://localhost:8080`, с телефона в той же Wi-Fi `http://<IP Mac>:8080`.
 
 `meta.json` кладётся в папку тайтла **или** берётся из `content/meta/<slug>.json` (для 15 тайтлов стенда уже готовы).
 Обязательные поля: `type` (film / series / cartoon), `title`, `year`, `description`, `genre`, `language`, `source`, `license`;

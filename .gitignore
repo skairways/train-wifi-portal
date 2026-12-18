@@ -1,11 +1,32 @@
 .env
 data/
-content/media/*
-content/inbox/*
-!content/media/.gitkeep
-!content/inbox/.gitkeep
 *.db
 *.db-wal
 *.db-shm
 .DS_Store
 /api/api
+__pycache__/
+*.log
+
+# Контент (фильмы, мультфильмы, сериалы) в репозиторий не попадает
+content/media/*
+content/inbox/*
+!content/media/.gitkeep
+!content/inbox/.gitkeep
+# Описания: в git только тайтлы стенда, уже добавленные в репозиторий; новые остаются локально
+content/meta/*
+
+# Видео и HLS где угодно
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.m4v
+*.webm
+*.wmv
+*.flv
+*.mpg
+*.mpeg
+*.m2ts
+*.ogv
+*.m3u8
